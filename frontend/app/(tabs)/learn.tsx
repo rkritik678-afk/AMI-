@@ -39,10 +39,10 @@ interface Message {
 
 export default function LearnScreen() {
   const router = useRouter();
-  const { student, session, setSession } = useStudentStore();
+  const { student, session, setSession, isInitialized, loadFromStorage } = useStudentStore();
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputText, setInputText] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [isSending, setIsSending] = useState(false);
   const [attentionEnabled, setAttentionEnabled] = useState(false);
   const [attentionLevel, setAttentionLevel] = useState(100);
@@ -52,17 +52,28 @@ export default function LearnScreen() {
   const flatListRef = useRef<FlatList>(null);
 
   useEffect(() => {
+    loadFromStorage();
+  }, []);
+
+  useEffect(() => {
+    if (!isInitialized) return;
+    
     if (!student) {
-      router.replace('/(tabs)');
-      return;
+      // Delay navigation to prevent race conditions
+      const timer = setTimeout(() => {
+        router.replace('/(tabs)');
+      }, 100);
+      return () => clearTimeout(timer);
     }
+    
     initializeSession();
+    
     return () => {
       if (session) {
         endSession(session.id).catch(console.error);
       }
     };
-  }, [student]);
+  }, [student, isInitialized]);
 
   const initializeSession = async () => {
     if (!student) return;
