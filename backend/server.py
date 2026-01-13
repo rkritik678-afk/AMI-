@@ -329,6 +329,150 @@ async def generate_diagram(diagram_type: str, description: str) -> str:
         logger.error(f"Error generating diagram: {e}")
         return "[Diagram could not be generated]"
 
+# ===================== EMAIL FUNCTIONS =====================
+
+def send_email(to_email: str, subject: str, html_content: str) -> bool:
+    """Send email using SMTP"""
+    if not SMTP_EMAIL or not SMTP_PASSWORD:
+        logger.error("SMTP credentials not configured")
+        return False
+    
+    try:
+        msg = MIMEMultipart('alternative')
+        msg['Subject'] = subject
+        msg['From'] = f"Ami Python Tutor <{SMTP_EMAIL}>"
+        msg['To'] = to_email
+        
+        html_part = MIMEText(html_content, 'html')
+        msg.attach(html_part)
+        
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT) as server:
+            server.starttls()
+            server.login(SMTP_EMAIL, SMTP_PASSWORD)
+            server.sendmail(SMTP_EMAIL, to_email, msg.as_string())
+        
+        logger.info(f"Email sent to {to_email}")
+        return True
+    except Exception as e:
+        logger.error(f"Error sending email: {e}")
+        return False
+
+async def generate_daily_test_questions(student_id: str) -> List[Dict]:
+    """Generate personalized daily test questions based on student's progress"""
+    student = await db.students.find_one({"id": student_id})
+    if not student:
+        return []
+    
+    topics = student.get('topics_mastered', []) + student.get('weak_topics', [])
+    level = student.get('proficiency_level', 'beginner')
+    
+    # Focus more on weak topics
+    focus_topic = student.get('weak_topics', ['Python basics'])[0] if student.get('weak_topics') else 'Python basics'
+    
+    prompt = f"""
+    Generate 5 Python quiz questions for a {level} student.
+    Focus especially on: {focus_topic}
+    Also include questions from: {', '.join(topics) if topics else 'Python basics'}
+    
+    Return as JSON array:
+    [
+        {{
+            "question": "Question text",
+            "options": ["A", "B", "C", "D"],
+            "correct_answer": 0,
+            "explanation": "Why this is correct",
+            "topic": "Topic name"
+        }}
+    ]
+    
+    ONLY return the JSON array.
+    """
+    
+    try:
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"daily_test_{uuid.uuid4()}",
+            system_message="You are a Python test generator. Return only valid JSON."
+        ).with_model("openai", "gpt-5.2")
+        
+        response = await chat.send_message(UserMessage(text=prompt))
+        
+        json_str = response.strip()
+        if json_str.startswith("```"):
+            json_str = json_str.split("```")[1]
+            if json_str.startswith("json"):
+                json_str = json_str[4:]
+        
+        return json.loads(json_str)
+    except Exception as e:
+        logger.error(f"Error generating daily test: {e}")
+        return []
+
+def create_test_email_html(student_name: str, questions: List[Dict]) -> str:
+    """Create beautiful HTML email for daily test"""
+    questions_html = ""
+    for i, q in enumerate(questions, 1):
+        options_html = ""
+        for j, opt in enumerate(q.get('options', [])):
+            letter = chr(65 + j)
+            options_html += f'<div style="padding: 8px 12px; margin: 4px 0; background: #f3f4f6; border-radius: 8px;">{letter}. {opt}</div>'
+        
+        questions_html += f"""
+        <div style="margin-bottom: 24px; padding: 20px; background: white; border-radius: 12px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
+            <div style="font-size: 14px; color: #6366f1; font-weight: 600; margin-bottom: 8px;">Question {i} • {q.get('topic', 'Python')}</div>
+            <div style="font-size: 16px; color: #1f2937; margin-bottom: 16px; line-height: 1.5;">{q.get('question', '')}</div>
+            {options_html}
+        </div>
+        """
+    
+    return f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    </head>
+    <body style="margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f9fafb;">
+        <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+            <!-- Header -->
+            <div style="text-align: center; padding: 32px 20px; background: linear-gradient(135deg, #6366f1, #8b5cf6); border-radius: 16px; margin-bottom: 24px;">
+                <div style="font-size: 32px; margin-bottom: 8px;">🎓</div>
+                <h1 style="color: white; margin: 0; font-size: 24px;">Daily Python Challenge</h1>
+                <p style="color: rgba(255,255,255,0.9); margin: 8px 0 0 0;">From Ami, your Python teacher</p>
+            </div>
+            
+            <!-- Greeting -->
+            <div style="padding: 20px; background: white; border-radius: 12px; margin-bottom: 24px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
+                <p style="font-size: 16px; color: #374151; margin: 0; line-height: 1.6;">
+                    Good morning, <strong>{student_name}</strong>! 👋
+                </p>
+                <p style="font-size: 16px; color: #6b7280; margin: 12px 0 0 0; line-height: 1.6;">
+                    Here's your personalized Python practice for today. Take your time and think through each question carefully!
+                </p>
+            </div>
+            
+            <!-- Questions -->
+            <h2 style="font-size: 18px; color: #1f2937; margin-bottom: 16px;">📝 Today's Questions</h2>
+            {questions_html}
+            
+            <!-- Answers Section -->
+            <div style="padding: 20px; background: #fef3c7; border-radius: 12px; margin-top: 24px;">
+                <h3 style="font-size: 16px; color: #92400e; margin: 0 0 12px 0;">💡 Answers (scroll down after attempting)</h3>
+                <div style="font-size: 14px; color: #b45309;">
+                    {"".join([f"<p style='margin: 4px 0;'>Q{i+1}: {chr(65 + q.get('correct_answer', 0))} - {q.get('explanation', '')}</p>" for i, q in enumerate(questions)])}
+                </div>
+            </div>
+            
+            <!-- Footer -->
+            <div style="text-align: center; padding: 24px; color: #9ca3af; font-size: 14px;">
+                <p style="margin: 0;">Keep learning, keep growing! 🚀</p>
+                <p style="margin: 8px 0 0 0;">— Ami, Your Python Teacher</p>
+            </div>
+        </div>
+    </body>
+    </html>
+    """
+
 # ===================== API ROUTES =====================
 
 @api_router.get("/")
