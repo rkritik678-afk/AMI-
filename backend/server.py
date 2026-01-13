@@ -781,6 +781,81 @@ async def get_welcome_message(student_id: str, session_id: str):
         default_msg = f"Hello {name}! I'm Ami, your Python teacher. Ready to learn something amazing today?"
         return {"welcome_message": default_msg, "days_since_last_session": days_gap}
 
+# ===== EMAIL ROUTES =====
+
+class SendTestEmailRequest(BaseModel):
+    student_id: str
+    email: Optional[str] = None
+
+@api_router.post("/email/send-daily-test")
+async def send_daily_test_email(request: SendTestEmailRequest, background_tasks: BackgroundTasks):
+    """Send daily Python test to student's email"""
+    student = await db.students.find_one({"id": request.student_id})
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found")
+    
+    email = request.email or student.get('email')
+    if not email:
+        raise HTTPException(status_code=400, detail="No email address provided")
+    
+    # Generate questions in background
+    async def send_test():
+        questions = await generate_daily_test_questions(request.student_id)
+        if questions:
+            html_content = create_test_email_html(student.get('name', 'Student'), questions)
+            success = send_email(
+                email,
+                f"🐍 Your Daily Python Challenge - {datetime.now().strftime('%B %d, %Y')}",
+                html_content
+            )
+            
+            # Save email record
+            await db.email_logs.insert_one({
+                "id": str(uuid.uuid4()),
+                "student_id": request.student_id,
+                "email": email,
+                "sent_at": datetime.utcnow(),
+                "success": success,
+                "question_count": len(questions)
+            })
+    
+    background_tasks.add_task(send_test)
+    
+    return {"message": "Daily test email queued for sending", "email": email}
+
+@api_router.post("/email/test-connection")
+async def test_email_connection(email: str):
+    """Test email connection by sending a test email"""
+    html_content = """
+    <!DOCTYPE html>
+    <html>
+    <body style="font-family: sans-serif; padding: 20px;">
+        <h2 style="color: #6366f1;">🎉 Email Connection Successful!</h2>
+        <p>Your Ami Python Tutor email system is working correctly.</p>
+        <p>You'll now receive daily Python challenges at this email address.</p>
+        <br>
+        <p style="color: #6b7280;">— Ami, Your Python Teacher</p>
+    </body>
+    </html>
+    """
+    
+    success = send_email(email, "✅ Ami Python Tutor - Email Test", html_content)
+    
+    if success:
+        return {"message": "Test email sent successfully", "email": email}
+    else:
+        raise HTTPException(status_code=500, detail="Failed to send test email. Check SMTP configuration.")
+
+@api_router.get("/email/status")
+async def get_email_status():
+    """Check email configuration status"""
+    return {
+        "configured": bool(SMTP_EMAIL and SMTP_PASSWORD),
+        "smtp_host": SMTP_HOST,
+        "smtp_port": SMTP_PORT,
+        "sender_email": SMTP_EMAIL if SMTP_EMAIL else "Not configured"
+    }
+
 # Include the router in the main app
 app.include_router(api_router)
 
