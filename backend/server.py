@@ -13,6 +13,9 @@ from datetime import datetime, timedelta
 from emergentintegrations.llm.chat import LlmChat, UserMessage
 import json
 import asyncio
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -24,6 +27,12 @@ db = client[os.environ.get('DB_NAME', 'ami_python_tutor')]
 
 # LLM API Key
 EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY', '')
+
+# Email Configuration
+SMTP_EMAIL = os.environ.get('SMTP_EMAIL', '')
+SMTP_PASSWORD = os.environ.get('SMTP_PASSWORD', '')
+SMTP_HOST = os.environ.get('SMTP_HOST', 'smtp.gmail.com')
+SMTP_PORT = int(os.environ.get('SMTP_PORT', '587'))
 
 # Create the main app
 app = FastAPI(title="Ami - Python Tutor API")
